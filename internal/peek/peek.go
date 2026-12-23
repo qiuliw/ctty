@@ -2,9 +2,7 @@ package peek
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -162,21 +160,9 @@ func FormatError(err error, raw string) string {
 }
 
 // BuildSSHEnv constructs the environment for SSH probe commands, injecting
-// SSH_ASKPASS variables when a saved password exists for the host.
+// SSH_ASKPASS variables when any host in the connection chain has a saved password.
 func BuildSSHEnv(hostName string) []string {
-	env := os.Environ()
-	if pass, ok := credential.GetPassword(hostName); ok && pass != "" {
-		selfPath, err := os.Executable()
-		if err == nil {
-			env = append(env,
-				"SSH_ASKPASS="+selfPath,
-				"SSH_ASKPASS_REQUIRE=force",
-				"CTTY_ASKPASS_TOKEN="+base64.StdEncoding.EncodeToString([]byte(pass)),
-				"DISPLAY=ctty:0",
-			)
-		}
-	}
-	return env
+	return credential.BuildSSHEnv(hostName, "", false)
 }
 
 // FetchHostStats executes a remote probe to collect health metrics from an SSH host.
@@ -226,7 +212,7 @@ func FetchHostStats(ctx context.Context, host config.SSHHost, configFile string,
 	args = append(args, probeScript)
 
 	cmd := exec.CommandContext(probeCtx, "ssh", args...)
-	cmd.Env = BuildSSHEnv(host.Name)
+	cmd.Env = credential.BuildSSHEnv(host.Name, configFile, false)
 
 	out, err := cmd.CombinedOutput()
 	raw := string(out)

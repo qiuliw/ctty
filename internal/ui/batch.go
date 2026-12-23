@@ -73,7 +73,7 @@ func batchExecCmd(hosts []config.SSHHost, configFile, command string) tea.Cmd {
 				args = append(args, targetHost, command)
 
 				cmd := exec.CommandContext(ctx, "ssh", args...)
-				cmd.Env = buildSSHEnv(target.Name)
+				cmd.Env = buildSSHEnv(target.Name, configFile, false)
 				out, err := cmd.CombinedOutput()
 
 				results[idx] = BatchResult{

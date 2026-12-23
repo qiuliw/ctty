@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/base64"
 	"fmt"
 	"io"
 	"log"
@@ -250,18 +249,7 @@ func connectToHostWithDeps(hostName string, remoteCommand []string, quiet bool, 
 		fmt.Fprintf(errOut, "Connecting to %s...\n", hostName)
 	}
 
-	env := os.Environ()
-	if pass, ok := credential.GetPassword(hostName); ok && pass != "" {
-		selfPath, err := os.Executable()
-		if err == nil {
-			env = append(env,
-				"SSH_ASKPASS="+selfPath,
-				"SSH_ASKPASS_REQUIRE=force",
-				"CTTY_ASKPASS_TOKEN="+base64.StdEncoding.EncodeToString([]byte(pass)),
-				"DISPLAY=ctty:0",
-			)
-		}
-	}
+	env := credential.BuildSSHEnv(hostName, configFile, true)
 
 	return runSSH(args, env, errOut)
 }
@@ -303,12 +291,8 @@ func defaultSSHRunner(args, env []string, errOut io.Writer) int {
 // Execute adds all child commands to the root command and sets flags appropriately.
 func Execute() {
 	// Handle OpenSSH AskPass callback
-	if token := os.Getenv("CTTY_ASKPASS_TOKEN"); token != "" && os.Getenv("SSH_ASKPASS") != "" {
-		plain, err := base64.StdEncoding.DecodeString(token)
-		if err == nil {
-			fmt.Print(string(plain))
-			os.Exit(0)
-		}
+	if handled, code := credential.HandleAskPass(os.Args[1:], os.Stdout); handled {
+		os.Exit(code)
 	}
 
 	if err := RootCmd.Execute(); err != nil {
