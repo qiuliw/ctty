@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zsuroy/ctty/internal/config"
+	"github.com/zsuroy/ctty/internal/credential"
 )
 
 func TestRootCommand(t *testing.T) {
@@ -328,5 +330,69 @@ func TestConnectToHostQuietAndStderrRouting(t *testing.T) {
 	}
 	if errOut != "" {
 		t.Errorf("expected history warning and banner suppressed in quiet mode, got %q", errOut)
+	}
+}
+
+func TestHandleAskPass(t *testing.T) {
+	if os.Getenv("CTTY_TEST_CALLBACK") == "1" {
+		os.Args = []string{os.Args[0], os.Args[len(os.Args)-1]}
+		Execute()
+		return
+	}
+	tmpDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	t.Setenv("HOME", tmpDir)
+	t.Setenv("APPDATA", tmpDir)
+	credential.ResetStoreForTest()
+	t.Cleanup(credential.ResetStoreForTest)
+
+	path := filepath.Join(tmpDir, "custom_config")
+	sshCfg := `
+Host jump
+    HostName 192.0.2.1
+    User alice
+
+Host target
+    HostName 192.0.2.2
+    User alice
+    ProxyJump alice@jump:2222
+
+Host unrelated
+    HostName 192.0.2.3
+    User alice
+
+Host unsaved
+    HostName 192.0.2.4
+    User alice
+    ProxyJump jump
+
+Host ambiguous
+    HostName 192.0.2.1
+    User alice
+    ProxyJump jump
+`
+	if err := os.WriteFile(path, []byte(sshCfg), 0600); err != nil {
+		t.Fatalf("write ssh config: %v", err)
+	}
+	for _, name := range []string{"jump", "target", "unrelated"} {
+		if err := credential.SetPassword(name, name+"-pass"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ target, prompt, want string }{
+		{"target", "alice@192.0.2.1's password: ", "jump-pass"},
+		{"target", "alice@192.0.2.2's password: ", "target-pass"},
+		{"target", "bob@192.0.2.1's password: ", ""},
+		{"target", "alice@192.0.2.3's password: ", ""},
+		{"unsaved", "alice@192.0.2.4's password: ", ""},
+		{"ambiguous", "alice@192.0.2.1's password: ", ""},
+		{"target", "Enter passphrase for key '/tmp/id_ed25519': ", ""},
+	} {
+		child := exec.Command(os.Args[0], "-test.run=^TestHandleAskPass$", "--", tc.prompt)
+		child.Env = append(credential.BuildSSHEnv(tc.target, path), "CTTY_TEST_CALLBACK=1")
+		out, err := child.Output()
+		if string(out) != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("%s %q: got %q, %v, want %q", tc.target, tc.prompt, out, err, tc.want)
+		}
 	}
 }
